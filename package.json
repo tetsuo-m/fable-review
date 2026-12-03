@@ -1,0 +1,13 @@
+{
+  "name": "fable-review",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Fable 5.2 によるレビュー（Anthropic API・自分の API キーで実行）",
+  "type": "module",
+  "scripts": {
+    "review": "node review.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}

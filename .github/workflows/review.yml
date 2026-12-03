@@ -1,0 +1,86 @@
+# 全アプリ共通の Fable レビュー（reusable workflow）。
+# 各アプリのリポジトリの .github/workflows/fable-review.yml から呼ばれる（examples/caller.yml）。
+# ここを直せば、全アプリのレビューが変わる。
+name: Fable レビュー（共通）
+on:
+  workflow_call:
+    inputs:
+      targets:
+        type: string
+        default: ""
+      focus:
+        type: string
+        default: ""
+      effort:
+        type: string
+        default: high
+      max_usd:
+        type: string
+        default: "3"
+      dry_run:
+        type: boolean
+        default: false
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: レビューするリポジトリを取得
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # PR のラベルで動いたときは、PR の最新コミットそのもの（合成コミットではなく）を見る
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+
+      - name: レビュー
+        id: fable
+        uses: tetsuo-m/fable-review@main
+        with:
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          targets: ${{ inputs.targets }}
+          diff-base: origin/${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
+          focus: ${{ inputs.focus }}
+          effort: ${{ inputs.effort }}
+          max-usd: ${{ inputs.max_usd }}
+          dry-run: ${{ inputs.dry_run }}
+
+      - name: 結果を保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fable-review
+          path: reviews/
+          if-no-files-found: ignore
+
+      # PR に「fable-review」ラベルを付けて動いたときは、結果を PR にコメントし、ラベルを外す（付け直せばもう一度動く）
+      - name: PR にコメント
+        if: github.event_name == 'pull_request' && steps.fable.outputs.review-file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.fable.outputs.review-file }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # コメントの上限（65536 文字）に収める
+          python3 - "$FILE" > body.md <<'PY'
+          import sys
+          t = open(sys.argv[1], encoding="utf-8").read()
+          limit = 60000
+          if len(t) > limit:
+              t = t[:limit] + "\n\n…（長いので途中まで。全文は Actions の実行画面の Artifacts → fable-review）"
+          print(t)
+          PY
+          gh api "repos/${{ github.repository }}/issues/$PR/comments" -F body=@body.md --silent
+      - name: ラベルを外す
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/issues/$PR/labels/fable-review" --silent || true

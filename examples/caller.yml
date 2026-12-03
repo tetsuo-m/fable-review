@@ -1,0 +1,46 @@
+# Fable 5.2 レビュー（中身は tetsuo-m/fable-review にあり、全アプリ共通）
+# 動かし方は2つ。どちらも押さない・付けない限り費用はかからない。
+#   1. PR に「fable-review」ラベルを付ける → その PR の差分をレビューし、結果を PR にコメント
+#   2. Actions タブ → Fable レビュー → Run workflow（ファイルや観点を指定できる）
+# 事前に Settings → Secrets and variables → Actions に ANTHROPIC_API_KEY を登録しておく。
+# アプリの分野（照合する基準など）は .github/fable-review.md に書く。
+name: Fable レビュー
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "レビューするファイル・フォルダ（空白区切り。空なら main との差分）"
+        default: ""
+      focus:
+        description: "特に見てほしい点（任意）"
+        default: ""
+      effort:
+        description: "考える深さ"
+        type: choice
+        options: [high, xhigh, medium, max]
+        default: high
+      max_usd:
+        description: "入力分の費用の上限（米ドル）。超えたら送らずに止める"
+        default: "3"
+      dry_run:
+        description: "見積もりだけ（送らない・費用ゼロ）"
+        type: boolean
+        default: false
+
+jobs:
+  fable:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fable-review'
+    uses: tetsuo-m/fable-review/.github/workflows/review.yml@main
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    with:
+      targets: ${{ inputs.targets || '' }}
+      focus: ${{ inputs.focus || '' }}
+      effort: ${{ inputs.effort || 'high' }}
+      max_usd: ${{ inputs.max_usd || '3' }}
+      dry_run: ${{ inputs.dry_run == true }}
+    secrets: inherit
