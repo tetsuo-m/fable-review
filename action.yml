@@ -1,5 +1,6 @@
-# Fable 5.2 レビュー（composite action）。ふつうは .github/workflows/review.yml から呼ばれる。
-# 呼ぶ前に、レビューしたいリポジトリを fetch-depth: 0 で checkout しておくこと。
+# Fable 5.2 レビュー（composite action）。各アプリの .github/workflows/fable-review.yml から
+# コミットの番号（SHA）で固定して呼ばれる（examples/caller.yml）。
+# レビューしたいリポジトリの取得から、保存・PR へのコメント・ラベル外しまでをここで行う。
 name: Fable レビュー
 description: Claude Fable 5.2 に差分・ファイルをレビューさせ、結果を md に保存する（費用は自分の API クレジット）
 inputs:
@@ -10,8 +11,8 @@ inputs:
     description: レビューするファイル・フォルダ（空白区切り）。空なら diff-base との差分
     default: ""
   diff-base:
-    description: 差分の比較元（例 origin/main）
-    default: origin/main
+    description: 差分の比較元（例 origin/main）。空なら PR の行き先、手動実行なら既定のブランチ
+    default: ""
   focus:
     description: 特に見てほしい点
     default: ""
@@ -24,6 +25,9 @@ inputs:
   dry-run:
     description: "true なら見積もりだけ（送らない・費用ゼロ）"
     default: "false"
+  github-token:
+    description: PR へのコメントとラベル外しに使う（既定の GITHUB_TOKEN でよい）
+    default: ${{ github.token }}
 outputs:
   review-file:
     description: 保存したレビューの md のパス（dry-run のときは空）
@@ -31,6 +35,12 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: レビューするリポジトリを取得
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        # PR のラベルで動いたときは、PR の最新コミットそのもの（合成コミットではなく）を見る
+        ref: ${{ github.event.pull_request.head.sha || github.ref }}
     - uses: actions/setup-node@v4
       with:
         node-version: 22
@@ -44,7 +54,7 @@ runs:
       env:
         ANTHROPIC_API_KEY: ${{ inputs.api-key }}
         TARGETS: ${{ inputs.targets }}
-        DIFF_BASE: ${{ inputs.diff-base }}
+        DIFF_BASE: ${{ inputs.diff-base || format('origin/{0}', github.event.pull_request.base.ref || github.event.repository.default_branch) }}
         FOCUS: ${{ inputs.focus }}
         EFFORT: ${{ inputs.effort }}
         MAX_USD: ${{ inputs.max-usd }}
@@ -59,3 +69,38 @@ runs:
         EXTRA=()
         if [ "$DRY_RUN" = "true" ]; then EXTRA+=(--dry-run); fi
         node "$GITHUB_ACTION_PATH/review.mjs" "${ARGS[@]}" --focus "$FOCUS" --effort "$EFFORT" --max-usd "$MAX_USD" --yes --out reviews "${EXTRA[@]}"
+    - name: 結果を保存
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fable-review
+        path: reviews/
+        if-no-files-found: ignore
+    # PR に「fable-review」ラベルを付けて動いたときは、結果を PR にコメントし、ラベルを外す（付け直せばもう一度動く）
+    - name: PR にコメント
+      if: github.event_name == 'pull_request' && steps.run.outputs.review_file != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        FILE: ${{ steps.run.outputs.review_file }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        # コメントの上限（65536 文字）に収める
+        python3 - "$FILE" > "$RUNNER_TEMP/fable-body.md" <<'PY'
+        import sys
+        t = open(sys.argv[1], encoding="utf-8").read()
+        limit = 60000
+        if len(t) > limit:
+            t = t[:limit] + "\n\n…（長いので途中まで。全文は Actions の実行画面の Artifacts → fable-review）"
+        print(t)
+        PY
+        gh api "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/fable-body.md" --silent
+    - name: ラベルを外す
+      if: always() && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: gh api -X DELETE "repos/$REPO/issues/$PR/labels/fable-review" --silent || true

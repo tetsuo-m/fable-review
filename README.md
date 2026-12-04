@@ -10,15 +10,23 @@
 
 ```
 各アプリ（hinan-kensho、jwwkit …）
-  .github/workflows/fable-review.yml   ← 呼び出すだけ（examples/caller.yml と同じ中身）
+  .github/workflows/fable-review.yml   ← 呼び出すだけ（examples/caller.yml と同じ中身）。
+                                          fable-review をコミットの番号（SHA）で固定して呼ぶ
   .github/fable-review.md              ← そのアプリの分野・照合する基準（アプリごとに書く）
   CLAUDE.md                            ← あれば自動で一緒に送る
-          │ 呼ぶ
+          │ uses: tetsuo-m/fable-review@<コミットの番号>
           ▼
 tetsuo-m/fable-review（ここ）
-  .github/workflows/review.yml         ← 共通の手順（取得 → レビュー → 保存 → PR にコメント）
-  action.yml + review.mjs              ← 見積もり・送信・結果の保存
+  action.yml                           ← 取得 → 見積もり・レビュー → 保存 → PR にコメント → ラベルを外す
+  review.mjs                           ← 見積もり・送信・結果の保存
 ```
+
+### コミットの番号で固定する理由と、新しい版への切り替え
+
+各アプリは `@main` ではなく、コミットの番号（40桁の SHA）で fable-review を呼びます。ここを直しても、各アプリは番号を書き換えるまで前の版のまま動くので、
+直した版が壊れていても全アプリが一度に止まることはありません。
+新しい版を使うときは、そのアプリの `.github/workflows/fable-review.yml` の `uses: tetsuo-m/fable-review@…` の番号を、fable-review の main の最新のコミットの番号に書き換えます
+（まず1つのアプリで dry_run を試してから、ほかのアプリも書き換える）。
 
 ## 動かし方（どちらも、しない限り費用はかからない）
 
@@ -73,7 +81,7 @@ for r in hinan-kensho jwwkit douryoku-ban shoene-shien jww-ai-viewer juhenden-se
 
 ## 新しいアプリに足すとき
 
-1. `examples/caller.yml` を、そのアプリの `.github/workflows/fable-review.yml` にそのまま写す。
+1. `examples/caller.yml` を、そのアプリの `.github/workflows/fable-review.yml` に写し、`COMMIT_SHA` を fable-review の main の最新のコミットの番号（40桁）に書き換える。
 2. `.github/fable-review.md` に、分野と照合する基準を数行で書く（例は各アプリのものを参照）。
 3. そのアプリに `ANTHROPIC_API_KEY` を登録する（上の 3）。
 4. 呼び出しファイルが既定のブランチ（main）に入ると、ラベルと Actions タブが使えるようになります。
@@ -123,7 +131,7 @@ node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示�
 | 表示 | 原因と対処 |
 |---|---|
 | `ANTHROPIC_API_KEY が登録されていません` | そのアプリにキーを登録する（はじめに 3） |
-| `workflow was not found` / `not accessible` | このリポジトリの Access 設定（はじめに 1）をする |
+| `Unable to resolve action` / `not accessible` / `not found` | このリポジトリの Access 設定（はじめに 1）をする。番号の写し間違いでも出る |
 | `401` | キーの写し間違い・削除済み。作り直して登録し直す |
 | `400`（credit / balance を含む） | クレジット残高が無い・期限切れ。Console の Billing を確認 |
 | `403` | そのキーの組織で Fable 5.2 が使えない。Console で確認 |
@@ -132,6 +140,5 @@ node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示�
 
 ## 注意
 
-- 全アプリが `@main` を呼ぶので、ここの main を壊すと全アプリのレビューが止まります。ここを直すときは PR にし、どれか1つのアプリで `dry_run` を試してから main に入れます。
 - 送った資料は Anthropic の API に送られます。顧客の図面や個人情報を含むファイルを `targets` に入れないでください。
 - 似た公式の仕組みに **Claude Code GitHub Actions**（`anthropics/claude-code-action`）があります。PR 上で `@claude` と対話しながら直させたくなったら乗り換えられますが、自由に動くぶん1回の費用は読みにくくなります。この仕組みは「決まった資料を1回送って1回答える」だけなので、費用が事前に見積もれます。
