@@ -30,17 +30,15 @@ tetsuo-m/fable-review（ここ）
 
 ## 動かし方（どちらも、しない限り費用はかからない）
 
-1. **PR に `fable-review` ラベルを付ける**：その PR の差分をレビューし、結果を PR にコメントします。終わるとラベルは自動で外れるので、直した後にもう一度付ければ再レビューです。Claude（各プロジェクトのスレッド）にも「要所でラベルを付けて」と頼めます。
+1. **PR に `fable-review` ラベルを付ける**（持ち主本人が付けたときだけ動く）：その PR の差分をレビューし、結果を PR にコメントします。終わるとラベルは自動で外れるので、直した後にもう一度付ければ再レビューです。Claude や bot が付けたラベルでは動かないので、Claude には「要所に来たら知らせて」と頼み、ラベルは本人が付けます。
 2. **Actions タブ → Fable レビュー → Run workflow**：ブランチ・ファイル・観点（focus）・深さ（effort）・費用の上限を指定できます。`dry_run` にチェックすると見積もりだけ（費用ゼロ）。結果は実行画面の Summary と Artifacts に出ます。
 
 ## はじめに一度だけ
 
-### 1. このリポジトリを、ほかのリポジトリから使えるようにする
+### 1. このリポジトリを公開にする
 
-このリポジトリは Private なので、許可しないとほかのアプリから呼べません。
-
-[Settings → Actions → General](https://github.com/tetsuo-m/fable-review/settings/actions) のいちばん下 **Access** で
-「**Accessible from repositories owned by the user 'tetsuo-m'**」を選んで **Save**。
+公開のアプリ（jwwkit）からも呼べるように、このリポジトリは公開（Public）にします。
+[Settings → General](https://github.com/tetsuo-m/fable-review/settings) のいちばん下 **Danger Zone → Change repository visibility → Make public**。
 
 ### 2. API キーを作り、使いすぎの上限を付ける
 
@@ -130,8 +128,9 @@ node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示�
 
 | 表示 | 原因と対処 |
 |---|---|
+| 実行が「Skipped」になる | 持ち主以外が付けたラベル・実行。持ち主のアカウントで付け直す |
 | `ANTHROPIC_API_KEY が登録されていません` | そのアプリにキーを登録する（はじめに 3） |
-| `Unable to resolve action` / `not accessible` / `not found` | このリポジトリの Access 設定（はじめに 1）をする。番号の写し間違いでも出る |
+| `Unable to resolve action` / `not accessible` / `not found` | このリポジトリを公開にする（はじめに 1）。番号の写し間違いでも出る |
 | `401` | キーの写し間違い・削除済み。作り直して登録し直す |
 | `400`（credit / balance を含む） | クレジット残高が無い・期限切れ。Console の Billing を確認 |
 | `403` | そのキーの組織で Fable 5.2 が使えない。Console で確認 |
@@ -139,6 +138,12 @@ node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示�
 | 「モデルがこの依頼を断りました」 | 資料を分ける・focus を言い換える（通常は別モデルが自動で引き継ぐ） |
 
 ## 注意
+
+- このリポジトリは公開です。GitHub では、公開のリポジトリ（jwwkit）から非公開のリポジトリの action を呼べないためです。
+  中身はレビューの手順と指示文だけで、キーや図面は入っていません。キーは各アプリの Secret にだけ置きます。
+- 費用が持ち主の API クレジットから出るので、呼び出しファイルは**持ち主（tetsuo-m）本人がラベルを付けた・実行したときだけ**動きます
+  （`github.triggering_actor` と `github.event.sender.login` で判定。Claude や bot のアカウントが付けたラベルでは動きません）。
+  外部からの PR（fork）には GitHub がキーを渡さないので、そこから費用がかかることもありません。
 
 - 送った資料は Anthropic の API に送られます。顧客の図面や個人情報を含むファイルを `targets` に入れないでください。
 - 似た公式の仕組みに **Claude Code GitHub Actions**（`anthropics/claude-code-action`）があります。PR 上で `@claude` と対話しながら直させたくなったら乗り換えられますが、自由に動くぶん1回の費用は読みにくくなります。この仕組みは「決まった資料を1回送って1回答える」だけなので、費用が事前に見積もれます。
