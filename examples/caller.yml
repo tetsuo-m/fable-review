@@ -4,6 +4,7 @@
 #   2. Actions タブ → Fable レビュー → Run workflow（ファイルや観点を指定できる）
 # 事前に Settings → Secrets and variables → Actions に ANTHROPIC_API_KEY を登録しておく。
 # アプリの分野（照合する基準など）は .github/fable-review.md に書く。
+# 動くのは持ち主（tetsuo-m）本人がラベルを付けた・実行したときだけ。
 # fable-review はコミットの番号（SHA）で固定している。新しい版を使うときは、下の uses の番号を書き換える。
 name: Fable レビュー
 on:
@@ -37,7 +38,12 @@ permissions:
 
 jobs:
   fable:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fable-review'
+    # 費用が持ち主の API クレジットから出るので、持ち主（tetsuo-m）本人が動かしたときだけ実行する。
+    # 再実行（Re-run）も、押した人（triggering_actor）で判定する。外部からの PR（fork）にはキーが渡らない。
+    if: >-
+      github.triggering_actor == 'tetsuo-m' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.label.name == 'fable-review' && github.event.sender.login == 'tetsuo-m'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
