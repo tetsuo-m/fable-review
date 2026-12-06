@@ -26,12 +26,12 @@ tetsuo-m/fable-review（ここ）
 各アプリは `@main` ではなく、コミットの番号（40桁の SHA）で fable-review を呼びます。ここを直しても、各アプリは番号を書き換えるまで前の版のまま動くので、
 直した版が壊れていても全アプリが一度に止まることはありません。
 新しい版を使うときは、そのアプリの `.github/workflows/fable-review.yml` の `uses: tetsuo-m/fable-review@…` の番号を、fable-review の main の最新のコミットの番号に書き換えます
-（まず1つのアプリで dry_run を試してから、ほかのアプリも書き換える）。
+（まず1つのアプリで mode: local か count を試してから、ほかのアプリも書き換える）。
 
 ## 動かし方（どちらも、しない限り費用はかからない）
 
 1. **PR に `fable-review` ラベルを付ける**（持ち主本人が付けたときだけ動く）：その PR の差分をレビューし、結果を PR にコメントします。終わるとラベルは自動で外れるので、直した後にもう一度付ければ再レビューです。Claude や bot が付けたラベルでは動かないので、Claude には「要所に来たら知らせて」と頼み、ラベルは本人が付けます。
-2. **Actions タブ → Fable レビュー → Run workflow**：ブランチ・ファイル・観点（focus）・深さ（effort）・費用の上限を指定できます。`dry_run` にチェックすると見積もりだけ（費用ゼロ）。結果は実行画面の Summary と Artifacts に出ます。
+2. **Actions タブ → Fable レビュー → Run workflow**：ブランチ・ファイル・観点（focus）・深さ（effort）・費用の上限を指定できます。`mode` で、`count`＝トークン見積もりのみ（Anthropic に送信・レビュー生成なし・計数無料）、`local`＝ローカル概算（API を呼ばない・どこにも送らない）を選べます。結果は実行画面の Summary と Artifacts に出ます。
 
 ## はじめに一度だけ
 
@@ -94,7 +94,17 @@ Fable 5.2 の料金は入力 100万トークンあたり $8、出力 100万ト�
 | 計算エンジン＋定義データ＋基準PDF 1本 | 10〜20万トークン | $1.5〜3 |
 | PR 全体（大きい差分＋基準PDF） | 30万トークン以上 | $3〜5 |
 
-送る前に必ずトークン数を数え（無料）、入力分の見積もりが上限 `max_usd`（既定 $3）を超えたら送らずに止めます。
+レビューの前に必ずトークン数を数え、入力分の見積もりが上限 `max_usd`（既定 $3）を超えたらレビューを頼まずに止めます。
+
+### 見積もりの2つの方法（送信の有無が違う）
+
+| mode（手元では） | Anthropic に送るか | 費用 | 正確さ |
+|---|---|---|---|
+| `count`（`--count-only`、旧 `--dry-run`） | **送る**（トークンを数えるため。レビューは作らない） | 無料 | 正確 |
+| `local`（`--local-estimate`） | **送らない**（API を呼ばない。キーも使わない） | 無料 | ±30% 程度 |
+
+**外部に出せない資料（顧客の図面・非公開の資料など）は、見積もりでも `count` を使わず `local` にしてください。** `count` もレビューと同じ資料を Anthropic に送ります（[トークン計数の仕様](https://platform.claude.com/docs/en/build-with-claude/token-counting)）。
+`local` の概算は、日本語など1文字≒1トークン、英数字 3.5文字≒1トークン、PDF 1ページ≒3,000トークンで数えます。
 
 ## 自分のパソコンで動かす
 
@@ -106,7 +116,8 @@ cd ~/fable-review && npm ci
 # レビューしたいリポジトリのフォルダで
 cd ~/path/to/app
 export ANTHROPIC_API_KEY="sk-ant-..."     # PowerShell: $env:ANTHROPIC_API_KEY = "sk-ant-..."
-node ~/fable-review/review.mjs --diff --dry-run      # 見積もりだけ
+node ~/fable-review/review.mjs --diff --local-estimate   # 概算（どこにも送らない）
+node ~/fable-review/review.mjs --diff --count-only       # トークン計数（Anthropic に送る・無料）
 node ~/fable-review/review.mjs --diff                # main との差分をレビュー
 node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示と照合"
 ```
@@ -119,7 +130,8 @@ node ~/fable-review/review.mjs src/core --pdf 告示.pdf --focus "式を告示�
 | `--focus "…"` | 特に見てほしい点 |
 | `--context ファイル` | 分野の説明（既定 `.github/fable-review.md`） |
 | `--effort high` | 考える深さ：`low` `medium` `high`（既定）`xhigh` `max` |
-| `--dry-run` | トークン数と見積もりだけ出して止める |
+| `--count-only` | トークン数を数えて止める（資料は Anthropic に送る・レビューは作らない・無料）。旧 `--dry-run` |
+| `--local-estimate` | API を呼ばずに文字数から概算する（どこにも送らない・キー不要・±30%） |
 | `--max-usd 3` | 入力分の見積もりがこれを超えたら送らない |
 | `--yes` | $1 超の確認を飛ばす |
 | `--out フォルダ` | 保存先（既定はリポジトリの `reviews/`） |

@@ -41,7 +41,7 @@ const SYSTEM_PROMPT = `あなたは、建築・電気設備の設計者向けの
 
 // ---- 引数 ---------------------------------------------------------------
 function parseArgs(argv) {
-  const o = { files: [], pdfs: [], diff: null, context: ".github/fable-review.md", focus: "", effort: "high", model: DEFAULT_MODEL, out: null, yes: false, dryRun: false, maxUsd: null };
+  const o = { files: [], pdfs: [], diff: null, context: ".github/fable-review.md", focus: "", effort: "high", model: DEFAULT_MODEL, out: null, yes: false, dryRun: false, localEstimate: false, maxUsd: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -59,7 +59,8 @@ function parseArgs(argv) {
     else if (a === "--out") o.out = next();
     else if (a === "--max-usd") o.maxUsd = Number(next());
     else if (a === "--yes" || a === "-y") o.yes = true;
-    else if (a === "--dry-run") o.dryRun = true;
+    else if (a === "--dry-run" || a === "--count-only") o.dryRun = true;
+    else if (a === "--local-estimate") o.localEstimate = true;
     else if (a === "--help" || a === "-h") {
       console.log(fs.readFileSync(new URL("./README.md", import.meta.url), "utf8"));
       process.exit(0);
@@ -178,8 +179,49 @@ async function confirm(question) {
   return ans === "y" || ans === "yes";
 }
 
+// API を呼ばずに、文字数から入力トークンを概算する（--local-estimate）。
+// 目安：日本語など ASCII 以外は 1 文字≒1 トークン、ASCII は 3.5 文字≒1 トークン。PDF は 1 ページ≒3,000 トークン（文字＋画像、多めに見る）。
+// 実際の数とは ±30% ほど違うことがある。
+function localEstimate(blocks) {
+  let tokens = 0;
+  let pdfPages = 0;
+  const textOf = (str) => {
+    let ascii = 0, other = 0;
+    for (const ch of str) (ch.codePointAt(0) < 128 ? ascii++ : other++);
+    return other + ascii / 3.5;
+  };
+  tokens += textOf(SYSTEM_PROMPT);
+  for (const b of blocks) {
+    if (b.type === "text") tokens += textOf(b.text);
+    else if (b.type === "document") {
+      const raw = Buffer.from(b.source.data, "base64").toString("latin1");
+      const pages = Math.max(1, (raw.match(/\/Type\s*\/Page(?!s)/g) || []).length);
+      pdfPages += pages;
+      tokens += pages * 3000;
+    }
+  }
+  return { tokens: Math.ceil(tokens), pdfPages };
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2));
+
+  if (o.localEstimate) {
+    // 外部に出せない資料のための概算。API キーは読まず、どこにも送らない。
+    const { blocks, summary } = buildContent(o);
+    const price = PRICE[o.model];
+    console.log("概算する資料（どこにも送りません）:");
+    for (const s of summary) console.log(`  - ${s}`);
+    const { tokens, pdfPages } = localEstimate(blocks);
+    const inCost = price ? (tokens / 1e6) * price.input : NaN;
+    console.log(`入力: 概算 ${tokens.toLocaleString()} トークン${pdfPages ? `（PDF ${pdfPages} ページを含む）` : ""}${price ? `、入力分 概算 ${usd(inCost)}` : ""}。実際とは ±30% ほど違うことがあります。`);
+    console.log("ローカル概算なので、Anthropic には何も送っていません（費用ゼロ）。");
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `# Fable レビュー：ローカル概算（送信なし）\n\n- 資料: ${summary.join(" / ")}\n- 入力: 概算 ${tokens.toLocaleString()} トークン${price ? `（入力分 概算 ${usd(inCost)}）` : ""}。実際とは ±30% ほど違うことがある\n- Anthropic には何も送っていない\n`);
+    }
+    return;
+  }
+
   if (!process.env.ANTHROPIC_API_KEY) {
     fail("環境変数 ANTHROPIC_API_KEY が設定されていません。fable-review の README.md の「API キー」を見てください。");
   }
@@ -189,17 +231,18 @@ async function main() {
   const messages = [{ role: "user", content: blocks }];
   const price = PRICE[o.model];
 
-  console.log("レビューに送る資料:");
+  console.log(o.dryRun ? "トークン数を数えるために Anthropic に送る資料（レビューは作らない）:" : "レビューに送る資料:");
   for (const s of summary) console.log(`  - ${s}`);
 
-  // 送る前にトークン数を数えて、費用の見積もりを出す（数えるのは無料）
+  // レビューの前にトークン数を数えて、費用の見積もりを出す。
+  // 数えるために資料は Anthropic に送られる（数えるのは無料・レビューは作らない）。外部に出せない資料は --local-estimate を使う。
   const { input_tokens } = await client.messages.countTokens({ model: o.model, system: SYSTEM_PROMPT, messages });
   const inCost = price ? (input_tokens / 1e6) * price.input : NaN;
   console.log(`入力: 約 ${input_tokens.toLocaleString()} トークン${price ? `（入力分 約 ${usd(inCost)}。出力は普通 1〜3万トークンで $0.4〜1.2 程度）` : ""}`);
   if (input_tokens > 800_000) fail("資料が大きすぎます（100万トークンの上限に近い）。ファイルや差分を分けてレビューしてください。");
 
   if (o.dryRun) {
-    console.log("--dry-run なので、ここで止めます（API の利用料はかかっていません）。");
+    console.log("トークン計数のみなので、ここで止めます。資料は数えるために Anthropic に送りましたが、レビューは作っておらず、費用はかかっていません。");
     return;
   }
   if (price && o.maxUsd != null && inCost > o.maxUsd) {
