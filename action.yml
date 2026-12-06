@@ -5,8 +5,8 @@ name: Fable レビュー
 description: Claude Fable 5.2 に差分・ファイルをレビューさせ、結果を md に保存する（費用は自分の API クレジット）
 inputs:
   api-key:
-    description: Anthropic API キー（secrets.ANTHROPIC_API_KEY を渡す）
-    required: true
+    description: Anthropic API キー（secrets.ANTHROPIC_API_KEY を渡す）。mode が local のときは使わない
+    default: ""
   targets:
     description: レビューするファイル・フォルダ（空白区切り）。空なら diff-base との差分
     default: ""
@@ -22,15 +22,21 @@ inputs:
   max-usd:
     description: 入力分の費用の上限（米ドル）。超えたら送らずに止める
     default: "3"
+  mode:
+    description: >-
+      review＝レビューする（Anthropic に送信・費用あり）／
+      count＝トークン見積もりのみ（Anthropic に送信・レビュー生成なし・計数無料）／
+      local＝ローカル概算（API を呼ばない・どこにも送らない・±30% 程度）
+    default: review
   dry-run:
-    description: "true なら見積もりだけ（送らない・費用ゼロ）"
+    description: "古い名前。true なら mode: count と同じ"
     default: "false"
   github-token:
     description: PR へのコメントとラベル外しに使う（既定の GITHUB_TOKEN でよい）
     default: ${{ github.token }}
 outputs:
   review-file:
-    description: 保存したレビューの md のパス（dry-run のときは空）
+    description: 保存したレビューの md のパス（count・local のときは空）
     value: ${{ steps.run.outputs.review_file }}
 runs:
   using: composite
@@ -58,16 +64,21 @@ runs:
         FOCUS: ${{ inputs.focus }}
         EFFORT: ${{ inputs.effort }}
         MAX_USD: ${{ inputs.max-usd }}
-        DRY_RUN: ${{ inputs.dry-run }}
+        MODE: ${{ inputs.dry-run == 'true' && 'count' || inputs.mode }}
       run: |
         set -f
-        if [ -z "$ANTHROPIC_API_KEY" ]; then
+        EXTRA=()
+        case "$MODE" in
+          review) ;;
+          count) EXTRA+=(--count-only) ;;
+          local) EXTRA+=(--local-estimate); unset ANTHROPIC_API_KEY ;;
+          *) echo "::error::mode は review / count / local のどれかです（今は「$MODE」）"; exit 1 ;;
+        esac
+        if [ "$MODE" != local ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
           echo "::error::このリポジトリに ANTHROPIC_API_KEY が登録されていません（Settings → Secrets and variables → Actions）。"
           exit 1
         fi
         if [ -z "$TARGETS" ]; then ARGS=(--diff "$DIFF_BASE"); else read -r -a ARGS <<< "$TARGETS"; fi
-        EXTRA=()
-        if [ "$DRY_RUN" = "true" ]; then EXTRA+=(--dry-run); fi
         node "$GITHUB_ACTION_PATH/review.mjs" "${ARGS[@]}" --focus "$FOCUS" --effort "$EFFORT" --max-usd "$MAX_USD" --yes --out reviews "${EXTRA[@]}"
     - name: 結果を保存
       if: always()

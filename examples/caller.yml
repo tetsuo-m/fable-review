@@ -2,8 +2,11 @@
 # 動かし方は2つ。どちらも押さない・付けない限り費用はかからない。
 #   1. PR に「fable-review」ラベルを付ける → その PR の差分をレビューし、結果を PR にコメント
 #   2. Actions タブ → Fable レビュー → Run workflow（ファイルや観点を指定できる）
+#      mode：review＝レビュー／count＝トークン見積もりのみ（資料は Anthropic に送られる。計数は無料）／
+#            local＝ローカル概算（API を呼ばない。外部に出せない資料はこれ）
 # 事前に Settings → Secrets and variables → Actions に ANTHROPIC_API_KEY を登録しておく。
 # アプリの分野（照合する基準など）は .github/fable-review.md に書く。
+# 動くのは持ち主（tetsuo-m）本人がラベルを付けた・実行したときだけ。
 # fable-review はコミットの番号（SHA）で固定している。新しい版を使うときは、下の uses の番号を書き換える。
 name: Fable レビュー
 on:
@@ -25,10 +28,11 @@ on:
       max_usd:
         description: "入力分の費用の上限（米ドル）。超えたら送らずに止める"
         default: "3"
-      dry_run:
-        description: "見積もりだけ（送らない・費用ゼロ）"
-        type: boolean
-        default: false
+      mode:
+        description: "review＝レビュー（送信・費用あり）／count＝トークン見積もりのみ（Anthropicに送信・レビュー生成なし・計数無料）／local＝ローカル概算（どこにも送らない）"
+        type: choice
+        options: [review, count, local]
+        default: review
 
 permissions:
   contents: read
@@ -37,7 +41,12 @@ permissions:
 
 jobs:
   fable:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fable-review'
+    # 費用が持ち主の API クレジットから出るので、持ち主（tetsuo-m）本人が動かしたときだけ実行する。
+    # 再実行（Re-run）も、押した人（triggering_actor）で判定する。外部からの PR（fork）にはキーが渡らない。
+    if: >-
+      github.triggering_actor == 'tetsuo-m' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.label.name == 'fable-review' && github.event.sender.login == 'tetsuo-m'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -48,4 +57,4 @@ jobs:
           focus: ${{ inputs.focus }}
           effort: ${{ inputs.effort || 'high' }}
           max-usd: ${{ inputs.max_usd || '3' }}
-          dry-run: ${{ inputs.dry_run == true }}
+          mode: ${{ inputs.mode || 'review' }}
